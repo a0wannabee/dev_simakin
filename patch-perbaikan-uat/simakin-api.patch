@@ -1,0 +1,339 @@
+diff --git a/app/Http/Controllers/AbsensiSiswaController.php b/app/Http/Controllers/AbsensiSiswaController.php
+index bc12bc7..5c967ae 100644
+--- a/app/Http/Controllers/AbsensiSiswaController.php
++++ b/app/Http/Controllers/AbsensiSiswaController.php
+@@ -31,7 +31,11 @@ public function index(Request $request)
+ 
+         if ($user?->isSiswa()) {
+             $query->where('siswa_id', $user->siswa?->id ?? 0);
+-        } elseif ($request->filled('siswa_id')) {
++        }
++
++        $this->batasiUntukGuru($query, $user);
++
++        if (! $user?->isSiswa() && $request->filled('siswa_id')) {
+             $query->where('siswa_id', $request->integer('siswa_id'));
+         }
+ 
+@@ -68,6 +72,7 @@ public function index(Request $request)
+     public function rekap(Request $request)
+     {
+         $query = AbsensiSiswa::query();
++        $this->batasiUntukGuru($query, $request->user());
+ 
+         if ($request->filled('gelombang_id')) {
+             $query->whereHas('siswa.lokasiPkl', fn ($q) => $q->where('gelombang_id', $request->integer('gelombang_id')));
+@@ -131,6 +136,10 @@ public function periodeSiswa(Request $request, Siswa $siswa)
+             return response()->json(['message' => 'Tidak diizinkan.'], 403);
+         }
+ 
++        if ($user?->isGuru() && ! $this->isSiswaBimbingan($user, $siswa->id)) {
++            return response()->json(['message' => 'Siswa ini bukan siswa bimbingan Anda.'], 403);
++        }
++
+         $bulan = (int) $request->input('bulan', now()->month);
+         $tahun = (int) $request->input('tahun', now()->year);
+ 
+@@ -196,6 +205,10 @@ public function show(AbsensiSiswa $absensi)
+             return response()->json(['message' => 'Tidak diizinkan.'], 403);
+         }
+ 
++        if ($user?->isGuru() && ! $this->isSiswaBimbingan($user, $absensi->siswa_id)) {
++            return response()->json(['message' => 'Siswa ini bukan siswa bimbingan Anda.'], 403);
++        }
++
+         return new AbsensiSiswaResource($absensi->load(['siswa.user', 'korektor']));
+     }
+ 
+@@ -401,6 +414,27 @@ public function koreksi(KoreksiAbsensiRequest $request, AbsensiSiswa $absensi)
+     /**
+      * Simpan foto ke disk public dan kembalikan path relatif.
+      */
++    /**
++     * Guru hanya boleh melihat presensi siswa yang dibimbingnya
++     * (lokasi PKL dengan guru_id = guru tersebut). Admin tidak dibatasi.
++     */
++    protected function batasiUntukGuru($query, $user): void
++    {
++        if (! $user?->isGuru()) {
++            return;
++        }
++
++        $guruId = $user->guru?->id ?? 0;
++        $query->whereHas('siswa.lokasiPkl', fn ($q) => $q->where('guru_id', $guruId));
++    }
++
++    protected function isSiswaBimbingan($user, ?int $siswaId): bool
++    {
++        $guruId = $user->guru?->id;
++
++        return $guruId && $siswaId && LokasiPkl::where('guru_id', $guruId)->where('siswa_id', $siswaId)->exists();
++    }
++
+     protected function storeFoto(UploadedFile $file, int $userId, string $tanggal): string
+     {
+         $ext = $file->getClientOriginalExtension();
+@@ -535,6 +569,8 @@ public function export(Request $request)
+         $query = AbsensiSiswa::query()
+             ->with(['siswa.user', 'siswa.jurusan', 'siswa.lokasiPkl.perusahaan', 'korektor']);
+ 
++        $this->batasiUntukGuru($query, $request->user());
++
+         if ($request->filled('siswa_id')) {
+             $query->where('siswa_id', $request->integer('siswa_id'));
+         }
+diff --git a/app/Http/Controllers/GuruController.php b/app/Http/Controllers/GuruController.php
+index eb4f793..af9b397 100644
+--- a/app/Http/Controllers/GuruController.php
++++ b/app/Http/Controllers/GuruController.php
+@@ -160,7 +160,7 @@ public function bulkUpload(Request $request)
+             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
+         ]);
+ 
+-        $result = (new GuruImport)->import($request->file('file')->getRealPath());
++        $result = (new GuruImport)->importUploaded($request->file('file'));
+ 
+         return response()->json($result->toArray());
+     }
+diff --git a/app/Http/Controllers/KompetensiController.php b/app/Http/Controllers/KompetensiController.php
+index b383fac..08cb5c7 100644
+--- a/app/Http/Controllers/KompetensiController.php
++++ b/app/Http/Controllers/KompetensiController.php
+@@ -72,7 +72,7 @@ public function bulkUpload(Request $request)
+             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
+         ]);
+ 
+-        $result = (new KompetensiImport)->import($request->file('file')->getRealPath());
++        $result = (new KompetensiImport)->importUploaded($request->file('file'));
+ 
+         return response()->json($result->toArray());
+     }
+diff --git a/app/Http/Controllers/PengajuanPklController.php b/app/Http/Controllers/PengajuanPklController.php
+index aa5d7c8..8ccd1bc 100644
+--- a/app/Http/Controllers/PengajuanPklController.php
++++ b/app/Http/Controllers/PengajuanPklController.php
+@@ -141,6 +141,14 @@ public function approve(ApprovePengajuanPklRequest $request, PengajuanPkl $penga
+             return response()->json(['message' => 'Pengajuan sudah diproses.'], 422);
+         }
+ 
++        // Kuota bisa terisi setelah siswa mengajukan, jadi cek ulang saat disetujui.
++        if ($this->kuotaPenuh($pengajuanPkl)) {
++            return response()->json([
++                'message' => 'Kuota perusahaan sudah penuh. Pengajuan tidak dapat disetujui.',
++                'code' => 'PERUSAHAAN_KUOTA_PENUH',
++            ], 422);
++        }
++
+         $pengajuan = DB::transaction(function () use ($request, $pengajuanPkl) {
+             $pengajuanPkl->update([
+                 'status' => 'approved',
+@@ -225,6 +233,13 @@ public function bulkApprove(BulkApprovePengajuanPklRequest $request)
+                     continue;
+                 }
+ 
++                // Guard: kuota perusahaan (ikut menghitung yang baru disetujui di loop ini).
++                if ($this->kuotaPenuh($pengajuan)) {
++                    $failed[] = ['id' => $id, 'error' => 'Kuota perusahaan sudah penuh.'];
++
++                    continue;
++                }
++
+                 $pengajuan->update([
+                     'status' => 'approved',
+                     'catatan' => $catatan,
+@@ -259,6 +274,26 @@ public function bulkApprove(BulkApprovePengajuanPklRequest $request)
+         ]);
+     }
+ 
++    /**
++     * True jika kuota perusahaan untuk gelombang pengajuan sudah terisi
++     * (lokasi PKL berstatus pending/active). Kuota null = tanpa batas.
++     */
++    private function kuotaPenuh(PengajuanPkl $pengajuan): bool
++    {
++        $kuota = Perusahaan::whereKey($pengajuan->perusahaan_id)->value('kuota');
++
++        if ($kuota === null) {
++            return false;
++        }
++
++        $terpakai = LokasiPkl::where('perusahaan_id', $pengajuan->perusahaan_id)
++            ->where('gelombang_id', $pengajuan->gelombang_id)
++            ->whereIn('status', ['pending', 'active'])
++            ->count();
++
++        return $terpakai >= $kuota;
++    }
++
+     public function destroy(PengajuanPkl $pengajuanPkl)
+     {
+         $user = request()->user();
+diff --git a/app/Http/Controllers/PerusahaanController.php b/app/Http/Controllers/PerusahaanController.php
+index 7115b66..4c0de7d 100644
+--- a/app/Http/Controllers/PerusahaanController.php
++++ b/app/Http/Controllers/PerusahaanController.php
+@@ -126,7 +126,7 @@ public function bulkUpload(Request $request)
+             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
+         ]);
+ 
+-        $result = (new PerusahaanImport)->import($request->file('file')->getRealPath());
++        $result = (new PerusahaanImport)->importUploaded($request->file('file'));
+ 
+         return response()->json($result->toArray());
+     }
+diff --git a/app/Http/Controllers/SiswaController.php b/app/Http/Controllers/SiswaController.php
+index f83d8fb..4202cb0 100644
+--- a/app/Http/Controllers/SiswaController.php
++++ b/app/Http/Controllers/SiswaController.php
+@@ -269,7 +269,7 @@ public function bulkUpload(Request $request)
+             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
+         ]);
+ 
+-        $result = (new SiswaImport)->import($request->file('file')->getRealPath());
++        $result = (new SiswaImport)->importUploaded($request->file('file'));
+ 
+         return response()->json($result->toArray());
+     }
+diff --git a/app/Http/Controllers/UserController.php b/app/Http/Controllers/UserController.php
+index 9e754c7..9a0fb01 100644
+--- a/app/Http/Controllers/UserController.php
++++ b/app/Http/Controllers/UserController.php
+@@ -76,7 +76,7 @@ public function bulkUpload(Request $request)
+             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:10240'],
+         ]);
+ 
+-        $result = (new UserImport)->import($request->file('file')->getRealPath());
++        $result = (new UserImport)->importUploaded($request->file('file'));
+ 
+         return response()->json($result->toArray());
+     }
+diff --git a/app/Imports/Concerns/ImportsRows.php b/app/Imports/Concerns/ImportsRows.php
+index 6625e74..c9f9caa 100644
+--- a/app/Imports/Concerns/ImportsRows.php
++++ b/app/Imports/Concerns/ImportsRows.php
+@@ -5,6 +5,7 @@
+ use App\Exceptions\InvalidFileTypeException;
+ use App\Support\ImportResult;
+ use Illuminate\Database\QueryException;
++use Illuminate\Http\UploadedFile;
+ use Illuminate\Support\Facades\Validator;
+ use Maatwebsite\Excel\Facades\Excel;
+ use Throwable;
+@@ -34,6 +35,29 @@ abstract protected function rules(): array;
+      */
+     abstract protected function saveRow(array $data): void;
+ 
++    /**
++     * Import langsung dari file upload.
++     *
++     * File upload PHP disimpan di path sementara tanpa ekstensi Excel
++     * (mis. php1A2B.tmp), sehingga cek ekstensi di readRows() selalu gagal.
++     * Salin dulu ke file sementara berekstensi asli, import, lalu hapus.
++     */
++    public function importUploaded(UploadedFile $file): ImportResult
++    {
++        $extension = strtolower($file->getClientOriginalExtension() ?: (string) $file->guessExtension());
++        $tempPath = tempnam(sys_get_temp_dir(), 'import_');
++        $target = $tempPath . '.' . $extension;
++
++        try {
++            copy($file->getRealPath(), $target);
++
++            return $this->import($target);
++        } finally {
++            @unlink($target);
++            @unlink($tempPath);
++        }
++    }
++
+     /**
+      * Baca file, validasi tiap baris, lalu simpan baris yang valid.
+      */
+diff --git a/app/Imports/GuruImport.php b/app/Imports/GuruImport.php
+index 0bdfa01..ef1733c 100644
+--- a/app/Imports/GuruImport.php
++++ b/app/Imports/GuruImport.php
+@@ -66,7 +66,8 @@ protected function saveRow(array $data): void
+                 'name' => $nama,
+                 'username' => $nip,
+                 'email' => null,
+-                'password' => 'password123',
++                // Sandi awal = NIP.
++                'password' => $nip,
+                 'role_id' => 2,
+             ]);
+ 
+diff --git a/app/Imports/SiswaImport.php b/app/Imports/SiswaImport.php
+index b4b1b1d..519cbb8 100644
+--- a/app/Imports/SiswaImport.php
++++ b/app/Imports/SiswaImport.php
+@@ -95,7 +95,8 @@ protected function saveRow(array $data): void
+                 'name' => $nama,
+                 'username' => $nis,
+                 'email' => $data['email'] ?? null,
+-                'password' => 'password123',
++                // Sandi awal = NIS.
++                'password' => $nis,
+                 'role_id' => 3,
+             ]);
+ 
+diff --git a/bootstrap/app.php b/bootstrap/app.php
+index af841bf..1abccec 100644
+--- a/bootstrap/app.php
++++ b/bootstrap/app.php
+@@ -6,7 +6,9 @@
+ use Illuminate\Foundation\Application;
+ use Illuminate\Foundation\Configuration\Exceptions;
+ use Illuminate\Foundation\Configuration\Middleware;
++use Illuminate\Database\Eloquent\ModelNotFoundException;
+ use Illuminate\Http\Request;
++use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+ 
+ return Application::configure(basePath: dirname(__DIR__))
+     ->withRouting(
+@@ -27,6 +29,31 @@
+             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+         );
+ 
++        // Data dari route model binding tidak ditemukan -> 404 dengan pesan yang jelas,
++        // bukan "No query results for model [...]".
++        $exceptions->render(function (NotFoundHttpException $exception, Request $request) {
++            $previous = $exception->getPrevious();
++
++            if (! $request->is('api/*') || ! $previous instanceof ModelNotFoundException) {
++                return null;
++            }
++
++            $label = match (class_basename($previous->getModel())) {
++                'PengajuanPkl' => 'Pengajuan PKL',
++                'LokasiPkl' => 'Penempatan PKL',
++                'AbsensiSiswa' => 'Data presensi',
++                'Siswa' => 'Data siswa',
++                'Guru' => 'Data guru',
++                'Perusahaan' => 'Data perusahaan',
++                default => 'Data',
++            };
++
++            return response()->json([
++                'message' => "{$label} tidak ditemukan.",
++                'code' => 'NOT_FOUND',
++            ], 404);
++        });
++
+         $exceptions->render(function (InvalidFileTypeException $exception, Request $request) {
+             return response()->json([
+                 'message' => $exception->getMessage(),
+diff --git a/routes/api.php b/routes/api.php
+index 42b7b7e..d96a343 100644
+--- a/routes/api.php
++++ b/routes/api.php
+@@ -23,7 +23,8 @@
+ Route::post('/login', [LoginController::class, 'login']);
+ 
+ Route::middleware('auth:sanctum')->group(function () {
+-    Route::get('/user', fn (Request $r) => $r->user()->load('role'));
++    // guru ikut dimuat supaya FE guru tahu id gurunya (tidak bergantung NIP).
++    Route::get('/user', fn (Request $r) => $r->user()->load(['role', 'guru']));
+     Route::post('/logout', [LoginController::class, 'logout']);
+ 
+     Route::post('/register', [RegisterController::class, 'register'])

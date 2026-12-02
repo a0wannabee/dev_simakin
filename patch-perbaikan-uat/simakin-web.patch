@@ -1,0 +1,78 @@
+diff --git a/src/layouts/GuruLayout.vue b/src/layouts/GuruLayout.vue
+index a4be207..287393f 100644
+--- a/src/layouts/GuruLayout.vue
++++ b/src/layouts/GuruLayout.vue
+@@ -207,7 +207,7 @@ const menu = [
+       },
+       { label: 'Penilaian Bulanan', icon: 'chart' },
+       { label: 'Nilai Akhir', icon: 'award' },
+-      { label: 'Siswa Bimbingan', icon: 'users' },
++      { label: 'Siswa Bimbingan', icon: 'users', to: '/guru/siswa-bimbingan' },
+       { label: 'Daftar Perusahaan', icon: 'building' },
+     ],
+   },
+diff --git a/src/router/index.js b/src/router/index.js
+index 0c2b94e..2cfba2b 100644
+--- a/src/router/index.js
++++ b/src/router/index.js
+@@ -311,6 +311,11 @@ const routes = [
+         name: 'guru-presensi-tambah',
+         component: () => import('../views/admin/PresensiSiswaFormPage.vue'),
+       },
++      {
++        path: 'siswa-bimbingan',
++        name: 'guru-siswa-bimbingan',
++        component: () => import('../views/guru/SiswaBimbinganView.vue'),
++      },
+       {
+         path: 'presensi-siswa/siswa/:id',
+         name: 'guru-presensi-riwayat',
+diff --git a/src/views/admin/PengajuanPklVerifikasiPage.vue b/src/views/admin/PengajuanPklVerifikasiPage.vue
+index 0cd27ef..1a1cd13 100644
+--- a/src/views/admin/PengajuanPklVerifikasiPage.vue
++++ b/src/views/admin/PengajuanPklVerifikasiPage.vue
+@@ -19,6 +19,25 @@
+     </PageHeader>
+ 
+     <PageSkeleton v-if="loading" />
++    <section
++      v-else-if="notFound"
++      class="flex flex-col items-center gap-3 rounded-2xl border border-slate-100 bg-white px-6 py-16 text-center"
++    >
++      <span class="flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-500">
++        <AppIcon name="clipboard-x" class="h-7 w-7" />
++      </span>
++      <h2 class="text-base font-semibold text-slate-900">Data tidak ditemukan</h2>
++      <p class="max-w-sm text-sm text-slate-500">
++        Pengajuan PKL ini tidak ada atau sudah dihapus. Kembali ke daftar untuk memilih pengajuan lain.
++      </p>
++      <router-link
++        :to="backTo"
++        class="mt-2 flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
++      >
++        <AppIcon name="arrow-left" class="h-5 w-5" />
++        Kembali ke Daftar Pengajuan
++      </router-link>
++    </section>
+     <p v-else-if="loadError" class="rounded-lg bg-red-50 p-3 text-xs text-red-600">{{ loadError }}</p>
+ 
+     <div v-else class="flex flex-col gap-6">
+@@ -186,6 +205,7 @@ const backTo = '/admin/pengajuan-pkl'
+ 
+ const loading = ref(true)
+ const loadError = ref('')
++const notFound = ref(false)
+ const data = ref({})
+ const siswa = ref({})
+ const perusahaan = ref({})
+@@ -268,8 +288,8 @@ async function load() {
+     const res = await api.get(`/api/pengajuan-pkl/${props.id}`)
+     data.value = res.data.data
+   } catch (err) {
+-    loadError.value =
+-      err.response?.status === 404 ? 'Pengajuan tidak ditemukan.' : getErrorMessage(err, 'Gagal memuat data.')
++    notFound.value = err.response?.status === 404
++    loadError.value = notFound.value ? '' : getErrorMessage(err, 'Gagal memuat data.')
+     loading.value = false
+     return
+   }

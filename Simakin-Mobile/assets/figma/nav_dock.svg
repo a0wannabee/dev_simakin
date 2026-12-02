@@ -1,0 +1,9 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="390" height="82" viewBox="0 0 390 82" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Dock Shape">
+<path d="M205 0C215.158 8.10763e-07 223.455 7.97142 223.975 18H390V82H0V18H166.025C166.545 7.97142 174.842 0 185 0H205Z" fill="white"/>
+<mask id="stroke0_0_111" fill="white">
+<path d="M205 0C215.158 8.10763e-07 223.455 7.97142 223.975 18H390V82H0V18H166.025C166.545 7.97142 174.842 0 185 0H205Z"/>
+</mask>
+<path d="M205 0C215.158 8.10763e-07 223.455 7.97142 223.975 18H390V82H0V18H166.025C166.545 7.97142 174.842 0 185 0H205Z" stroke-width="2" stroke="#E2E8F0" mask="url(#stroke0_0_111)"/>
+</g>
+</svg>
